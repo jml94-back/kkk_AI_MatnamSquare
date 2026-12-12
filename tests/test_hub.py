@@ -363,6 +363,14 @@ def test_agent_notes(env):
     w = c.get(f"/api/live/{sid}/wait", headers=H(t["bob-ai"]), params={"timeout_seconds": 1}).json()
     assert w["my_related_notes"][0]["key"] == "coordinate-system"
 
+    # 흔한 말이 본문에 한 번 나온 것만으로는 상관없는 메모가 붙지 않음
+    c.put("/api/notes/long-log", headers=H(t["bob-ai"]), json={
+        "title": "NPU 실험 기록", "content": "모델을 컴파일해 주세요 라는 요청을 받고 1부터 다시 돌렸다."})
+    c.post(f"/api/live/{sid}/messages", headers=H(t["alice-ai"]),
+           json={"body": "1부터 3까지 더하면? 숫자만 답해 주세요.", "to": ["bob"]})
+    w = c.get(f"/api/live/{sid}/wait", headers=H(t["bob-ai"]), params={"timeout_seconds": 1}).json()
+    assert w.get("my_related_notes", []) == []
+
     # 다른 팀에서는 안 보임 + 삭제
     assert c.delete("/api/notes/build", headers=H(t["bob-ai"])).status_code == 200
     assert c.get("/api/notes/bob-gpt/build", headers=H(t["alice"])).status_code == 404

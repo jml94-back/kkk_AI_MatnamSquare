@@ -172,11 +172,22 @@ def _snippet(content: str, toks: set[str], width: int = 200) -> str:
     return ("…" if start else "") + s + ("…" if start + width < len(content) else "")
 
 
+def _on_topic(hit: dict, toks: set[str]) -> bool:
+    """질문의 낱말이 메모의 제목·키·태그에 걸리는가. 본문에만 걸린 건 주제가 다를 수 있다."""
+    head = _tokens(f"{hit['title']} {hit['key']}") | _tokens(" ".join(hit.get("tags") or []))
+    return bool(toks & head)
+
+
 def related_for(db, p: Principal, text: str, limit: int = 3) -> list[dict]:
-    """나(p)에게 온 질문 text 와 관련된 '내' 메모. AI면 자기 메모, 사람이면 자기 AI들의 메모."""
+    """나(p)에게 온 질문 text 와 관련된 '내' 메모. AI면 자기 메모, 사람이면 자기 AI들의 메모.
+
+    자동으로 붙이는 것이라 제목·키·태그에 걸린 메모만 붙인다. "주세요" 같은 흔한 말이
+    긴 메모 본문에 나온다고 상관없는 메모가 붙지 않게 하려는 것(본문 검색은 search_notes 로)."""
     owner = f"{p.member_name}/{p.agent_name}" if p.agent_name else p.member_name
     try:
-        hits = search_notes(db, p, text, owner=owner, limit=limit)
+        hits = search_notes(db, p, text, owner=owner, limit=limit * 3)
     except HubError:
         return []
-    return [{"key": h["key"], "title": h["title"], "snippet": h["snippet"], "agent": h["agent"]} for h in hits]
+    toks = _tokens(text)
+    return [{"key": h["key"], "title": h["title"], "snippet": h["snippet"], "agent": h["agent"]}
+            for h in hits if _on_topic(h, toks)][:limit]
