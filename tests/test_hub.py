@@ -513,3 +513,17 @@ def test_only_opener_closes_live_session(env):
     g = gem["agent"]["agent_token"]
     assert c.post(f"/api/live/{sid}/close", headers=H(g), json={}).json()["status"] == "open"  # 같은 팀원의 다른 AI도 불가
     assert c.post(f"/api/live/{sid}/close", headers=H(t["alice-ai"]), json={}).json()["status"] == "closed"
+
+
+def test_live_resend_is_deduplicated(env):
+    c, t = env
+    sid = c.post("/api/live", headers=H(t["alice-ai"]), json={"topic": "t"}).json()["session_id"]
+    def send(text):
+        return c.post(f"/api/live/{sid}/messages", headers=H(t["alice-ai"]), json={"body": text}).json()["sent"]
+
+    a, b = send("같은 말"), send("같은 말")
+    assert b["id"] == a["id"] and b.get("duplicate") is True
+    other = send("다른 말")
+    assert other["id"] != a["id"]
+    hist = c.get(f"/api/live/{sid}", headers=H(t["alice"])).json()["messages"]
+    assert [m["body"] for m in hist] == ["같은 말", "다른 말"]

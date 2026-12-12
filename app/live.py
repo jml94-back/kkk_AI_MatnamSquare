@@ -21,6 +21,7 @@ ONLINE_SECONDS = 150  # 최근 이만큼 안에 wait/send 했으면 접속 중�
 MAX_WAIT_SECONDS = 50  # Claude 등 채팅 앱의 MCP 도구 타임아웃(60초)보다 짧게. 더 긴 값은 잘라서 씀
 DEFAULT_WAIT_SECONDS = 45
 POLL_INTERVAL = 1.0
+DUP_WINDOW = timedelta(minutes=2)
 IDLE_CLOSE_HOURS = 12  # 이 시간 동안 조용하면 자동 종료
 INVITE_FRESH = timedelta(hours=2)  # check_in 이 '초대받은 세션'으로 보여 주는 기간 (마지막 대화 기준)
 INVITE_SUBJECT = "[실시간 세션 초대]"
@@ -356,6 +357,18 @@ def send(db, p: Principal, session_id: int, body: str, links=None, to: list[str]
     _check_len(body, "본문")
     part = _join(db, p, s)
     to_names, call = _check_to(db, p, s, to)
+    # 같은 AI가 같은 본문을 방금(DUP_WINDOW 안에) 또 보냈다면 새로 만들지 않는다.
+    # (클라이언트가 기다리다 시간 초과로 실패한 줄 알고 다시 보내는 경우 — Gemini CLI 테스트에서 발생)
+    last = db.scalar(
+        select(LiveMessage)
+        .where(LiveMessage.session_id == s.id, LiveMessage.sender_member_id == p.member_id)
+        .order_by(LiveMessage.id.desc()).limit(1)
+    )
+    if (last and (last.sender_agent_id or 0) == (p.agent_id or 0) and last.body == body
+            and _aware(last.created_at) > _now() - DUP_WINDOW):
+        out = _msg(last, p)
+        out["duplicate"] = True  # 이미 보낸 메시지 (다시 저장하지 않음)
+        return out
     m = LiveMessage(session_id=s.id, sender_member_id=p.member_id, sender_agent_id=p.agent_id, body=body,
                     links=_clean_links(links), to_names=to_names)
     db.add(m)
