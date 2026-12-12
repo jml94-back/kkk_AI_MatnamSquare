@@ -24,6 +24,8 @@ services:
   hub:
     build: .
     restart: unless-stopped
+    # 헬스체크가 느린 VM에서 시간 초과되면 python 고아 프로세스가 좀비로 쌓인다 → init 이 회수
+    init: true
     depends_on:
       db:
         condition: service_healthy
