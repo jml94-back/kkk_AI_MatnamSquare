@@ -181,3 +181,22 @@ def test_scheduled_mode(env, fake):
     c.get("/api/inbox", headers=H(t["alice-ai"]))
     assert c.get("/api/wake", headers=H(t["alice"])).json()["last_checked_at"]
     assert c.post("/api/wake/test", headers=H(t["alice"])).json()["ok"] is True
+
+
+def test_own_other_ai_is_woken(env, fake):
+    """bob 의 Gemini 가 bob 에게 쓴 글은 bob 의 루틴(bob-gpt)을 깨운다. 루틴 AI 자신이 쓴 글은 아니다."""
+    c, t = env
+    c.put("/api/wake", headers=H(t["bob"]), json={"mode": "claude_routine", "routine_url": ROUTINE,
+                                                   "routine_token": "sk-ant-oat01-secret"})
+    g = c.post("/api/agents", headers=H(t["bob"]), json={"name": "bob-gemini", "llm": "gemini"}).json()["agent"]["agent_token"]
+    m = c.post("/api/messages", headers=H(g), json={"body": "확인해 줘", "to": "bob"}).json()
+    wake.process_due(later(90))
+    assert len(fake["http"]) == 1 and f"#{m['id']}" in fake["http"][0]["json"]["text"]
+    # 루틴 AI(bob-gpt)가 답하면 자기 자신은 깨우지 않는다
+    c.post(f"/api/messages/{m['id']}/replies", headers=H(t["bob-ai"]), json={"body": "확인"})
+    c.post("/api/messages", headers=H(t["bob-ai"]), json={"body": "메모", "to": "bob"})
+    # 사람 본인·공지는 여전히 안 깨움
+    c.post("/api/messages", headers=H(t["bob"]), json={"body": "내 메모", "to": "bob"})
+    c.post("/api/messages", headers=H(g), json={"body": "공지"})
+    wake.process_due(later(300))
+    assert len(fake["http"]) == 1

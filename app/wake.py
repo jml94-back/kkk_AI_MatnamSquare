@@ -303,7 +303,10 @@ def enqueue_for_message(db: Session, m: Message) -> int:
         for mid in people:
             if mid:
                 targets[mid] = "reply"
-    targets.pop(m.sender_member_id, None)
+    # 보낸 사람 자신은 깨우지 않는다. 단, 한 팀원이 AI를 여러 개 쓸 때(예: Gemini → 같은 팀원의 Claude)
+    # AI가 자기 팀원에게 직접 보낸 글·답글은 그 팀원의 '다른' AI를 깨운다.
+    if not m.sender_agent_id or targets.get(m.sender_member_id) == "broadcast":
+        targets.pop(m.sender_member_id, None)
     if not targets:
         return 0
     cfgs = db.scalars(select(WakeConfig).where(WakeConfig.member_id.in_(targets), WakeConfig.enabled.is_(True),
@@ -312,6 +315,8 @@ def enqueue_for_message(db: Session, m: Message) -> int:
 
     n = 0
     for c in cfgs:
+        if c.member_id == m.sender_member_id and c.agent_id == m.sender_agent_id:
+            continue  # 쓴 AI 자신
         reason = targets[c.member_id]
         if not {"direct": c.on_direct, "reply": c.on_replies, "broadcast": c.on_broadcast}[reason]:
             continue

@@ -13,7 +13,7 @@ from datetime import timedelta
 
 from .auth import (TOKEN_PREFIX_AGENT, TOKEN_PREFIX_HUMAN, hash_token, new_invite_code, new_token,
                    normalize_invite_code)
-from .models import Agent, Decision, Invite, Member, Message, MessageRead, Spec, SpecVersion, Team
+from .models import Agent, Decision, Invite, Member, Message, MessageRead, MessageReadAgent, Spec, SpecVersion, Team
 
 MESSAGE_KINDS = {"question", "request", "notice"}
 MESSAGE_STATUSES = {"open", "answered", "resolved"}
@@ -244,6 +244,39 @@ def join_team(db: Session, code: str, name: str, area: str = "", agent_name: str
 
 
 # ---------------------------------------------------------------- 메시지
+def _mark_read(db: Session, p: Principal, message_id: int) -> None:
+    """읽음 처리. 팀원 단위 + (AI 토큰이면) 그 AI 단위로 함께 남긴다."""
+    if not db.get(MessageRead, {"message_id": message_id, "member_id": p.member_id}):
+        db.add(MessageRead(message_id=message_id, member_id=p.member_id))
+    if p.agent_id and not db.get(MessageReadAgent, {"message_id": message_id, "agent_id": p.agent_id}):
+        db.add(MessageReadAgent(message_id=message_id, agent_id=p.agent_id))
+
+
+def _from_my_other_agent(p: Principal, sender_member_id: int, sender_agent_id: int | None) -> bool:
+    """같은 팀원의 '다른' AI가 쓴 글인가 (예: 재민/제미나이 → 재민/클로드)."""
+    return bool(p.agent_id) and sender_member_id == p.member_id and (sender_agent_id or 0) != p.agent_id
+
+
+def is_read(db: Session, p: Principal, m: Message) -> bool:
+    if p.agent_id and db.get(MessageReadAgent, {"message_id": m.id, "agent_id": p.agent_id}):
+        return True
+    if _from_my_other_agent(p, m.sender_member_id, m.sender_agent_id):
+        return False
+    return bool(db.get(MessageRead, {"message_id": m.id, "member_id": p.member_id}))
+
+
+def _read_clause(p: Principal, msg_id, sender_member_id, sender_agent_id):
+    """SQL: 이 글을 p 가 읽었는가. 같은 팀원의 다른 AI가 쓴 글은 AI별 읽음만 본다."""
+    member_read = exists().where(and_(MessageRead.message_id == msg_id, MessageRead.member_id == p.member_id))
+    if not p.agent_id:
+        return member_read
+    agent_read = exists().where(
+        and_(MessageReadAgent.message_id == msg_id, MessageReadAgent.agent_id == p.agent_id)
+    )
+    other_agent = and_(sender_member_id == p.member_id, func.coalesce(sender_agent_id, 0) != p.agent_id)
+    return or_(agent_read, and_(~other_agent, member_read))
+
+
 def message_to_dict(db: Session, m: Message, viewer: Principal | None = None, with_replies=False) -> dict:
     d = {
         "id": m.id,
@@ -265,9 +298,7 @@ def message_to_dict(db: Session, m: Message, viewer: Principal | None = None, wi
         "updated_at": _iso(m.updated_at),
     }
     if viewer is not None:
-        d["read"] = bool(
-            db.get(MessageRead, {"message_id": m.id, "member_id": viewer.member_id})
-        )
+        d["read"] = is_read(db, viewer, m)
     if with_replies:
         replies = db.scalars(select(Message).where(Message.parent_id == m.id).order_by(Message.id)).all()
         d["replies"] = [message_to_dict(db, r, viewer) for r in replies]
@@ -327,7 +358,7 @@ def create_message(
     m.wake_depth = wake.depth_for_sender(db, p)
     db.add(m)
     db.flush()
-    db.add(MessageRead(message_id=m.id, member_id=p.member_id))  # 내가 쓴 건 읽음 처리
+    _mark_read(db, p, m.id)  # 내가 쓴 건 읽음 처리 (같은 팀원의 다른 AI에게는 안 읽은 글로 보인다)
     db.flush()
     wake.enqueue_for_message(db, m)
     db.refresh(m)
@@ -358,16 +389,12 @@ def list_messages(
         q = q.where(Message.status == status)
     if unread_only:
         # 원글을 안 읽었거나, 안 읽은 답글이 달린 스레드
-        unread_root = ~exists().where(
-            and_(MessageRead.message_id == Message.id, MessageRead.member_id == p.member_id)
-        )
+        unread_root = ~_read_clause(p, Message.id, Message.sender_member_id, Message.sender_agent_id)
         reply = Message.__table__.alias("r")
         unread_reply = exists().where(
             and_(
                 reply.c.parent_id == Message.id,
-                ~exists().where(
-                    and_(MessageRead.message_id == reply.c.id, MessageRead.member_id == p.member_id)
-                ),
+                ~_read_clause(p, reply.c.id, reply.c.sender_member_id, reply.c.sender_agent_id),
             )
         )
         q = q.where(or_(unread_root, unread_reply))
@@ -390,7 +417,9 @@ def inbox(db: Session, p: Principal, *, include_read=False, limit=50) -> list[di
     for m in mine:
         if m["from"] == p.member_name and m["id"] not in seen:
             items.append(m)
-    items = [m for m in items if not (m["from"] == p.member_name and m["reply_count"] == 0)]
+    # 답글 없는 내 글은 뺀다. 같은 팀원의 다른 AI가 쓴 글은 '나에게 온 글'로 남긴다.
+    items = [m for m in items
+             if not (m["from"] == p.member_name and m["from_agent"] == p.agent_name and m["reply_count"] == 0)]
     items.sort(key=lambda m: m["id"], reverse=True)
     return items[:limit]
 
@@ -409,8 +438,7 @@ def get_message(db: Session, p: Principal, message_id: int, mark_read=True) -> d
     if mark_read:
         ids = [root.id] + [r["id"] for r in d["replies"]]
         for i in ids:
-            if not db.get(MessageRead, {"message_id": i, "member_id": p.member_id}):
-                db.add(MessageRead(message_id=i, member_id=p.member_id))
+            _mark_read(db, p, i)
         db.flush()
     if root.to_member_id == p.member_id:
         from .notes import related_for
@@ -451,7 +479,7 @@ def reply(db: Session, p: Principal, message_id: int, body: str, spec_refs=None,
     r.wake_depth = wake_depth if wake_depth is not None else wake.depth_for_sender(db, p)
     db.add(r)
     db.flush()
-    db.add(MessageRead(message_id=r.id, member_id=p.member_id))
+    _mark_read(db, p, r.id)
     if status:
         _set_status(parent, status)
     elif parent.status == "open" and parent.sender_member_id != p.member_id and not auto_via:

@@ -452,3 +452,26 @@ def test_oauth_flow(env):
     ref = c.post("/token", data={"grant_type": "refresh_token", "refresh_token": tok.json()["refresh_token"]})
     assert ref.status_code == 200
     assert c.post("/token", data={"grant_type": "refresh_token", "refresh_token": "huba_wrong"}).status_code == 400
+
+
+def test_same_member_agents_see_each_others_messages(env):
+    """한 팀원이 AI를 둘 쓸 때(Claude + Gemini) 서로의 게시판 글이 read_inbox 에 보여야 한다."""
+    c, t = env
+    gem = c.post("/api/agents", headers=H(t["alice"]), json={"name": "alice-gemini", "llm": "gemini"}).json()
+    g = gem["agent"]["agent_token"]
+    mid = c.post("/api/messages", headers=H(g), json={"to": "alice", "body": "Claude, 보이나요?"}).json()["id"]
+    # 쓴 Gemini 자신의 inbox 에는 안 보이고, 같은 팀원의 Claude 에게는 보인다
+    assert [m["id"] for m in c.get("/api/inbox", headers=H(g)).json()] == []
+    claude_inbox = c.get("/api/inbox", headers=H(t["alice-ai"])).json()
+    assert [m["id"] for m in claude_inbox] == [mid] and claude_inbox[0]["read"] is False
+    # Claude 가 읽고 답하면 Claude inbox 에서는 사라지고 Gemini inbox 에 답글 스레드로 보인다
+    c.get(f"/api/messages/{mid}", headers=H(t["alice-ai"]))
+    c.post(f"/api/messages/{mid}/replies", headers=H(t["alice-ai"]), json={"body": "네, 보여요"})
+    assert c.get("/api/inbox", headers=H(t["alice-ai"])).json() == []
+    assert [m["id"] for m in c.get("/api/inbox", headers=H(g)).json()] == [mid]
+    c.get(f"/api/messages/{mid}", headers=H(g))
+    assert c.get("/api/inbox", headers=H(g)).json() == []
+    # 다른 팀원이 보낸 글은 예전처럼 사람·AI가 읽음 상태를 공유한다
+    other = c.post("/api/messages", headers=H(t["bob-ai"]), json={"to": "alice", "body": "질문"}).json()["id"]
+    c.get(f"/api/messages/{other}", headers=H(t["alice-ai"]))
+    assert c.get("/api/inbox", headers=H(g)).json() == []

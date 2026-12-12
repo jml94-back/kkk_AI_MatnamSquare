@@ -220,7 +220,7 @@ AI에게는 항상 **AI 토큰(`huba_…`)** 만 주세요. 사람 토큰은 결
 | **ChatGPT** (MCP 커넥터, 개발자 모드, 유료 플랜·웹) | 설정 → 앱/플러그인 → 고급에서 개발자 모드 켜기 → 플러그인 → + → 커스텀 MCP 서버 추가 → URL `https://<허브주소>/mcp`, 인증 **OAuth** → 뜨는 허브 화면에 `huba_…` 붙여 넣기. (OAuth가 안 되면 인증 없음 + URL `…/mcp?token=huba_…`) |
 | **ChatGPT** (GPT Actions) | GPT 편집 → Actions → `https://<허브주소>/openapi.json` 가져오기 → 인증 API Key, Bearer, 값 `huba_…` |
 | **OpenAI Codex** (CLI·IDE 확장) | `/join` ‘AI 토큰 추가’에서 어떤 AI? = `codex` 로 토큰 발급 → `~/.codex/config.toml`(Windows `%USERPROFILE%\.codex\config.toml`)에 아래 블록 추가 → 환경변수 `MATNAM_HUB_TOKEN=huba_…` (Windows `setx`). 또는 `codex mcp add matnam --url https://<허브주소>/mcp --bearer-token-env-var MATNAM_HUB_TOKEN` |
-| **Gemini CLI** | `~/.gemini/settings.json`: `{"mcpServers":{"hub":{"httpUrl":"https://<허브주소>/mcp","headers":{"Authorization":"Bearer huba_…"}}}}` |
+| **Gemini CLI** | `gemini mcp add --scope user --transport http --header "Authorization: Bearer huba_…" --timeout 60000 matnam https://<허브주소>/mcp` (홈 폴더에서는 `--scope user` 필수). `gemini mcp list` 에서 Connected 확인. Gemini 웹·앱의 커스텀 앱(MCP)은 미국·영어 개인 계정만 가능해서 CLI를 권장 |
 | 그 밖의 LLM·스크립트 | MCP 클라이언트면 위와 같이, 아니면 REST API (`/docs`에서 확인) |
 
 Codex `config.toml` (IDE 확장도 같은 파일을 씁니다):

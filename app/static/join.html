@@ -309,7 +309,8 @@ function guide(agent) {
     ol.append(el("li", "또는 명령 한 줄로 등록: codex mcp add matnam --url " + mcp + " --bearer-token-env-var MATNAM_HUB_TOKEN (예약 실행까지 쓰려면 config.toml의 [mcp_servers.matnam]에 default_tools_approval_mode = \"approve\" 줄을 추가)"));
     ol.append(el("li", "codex 를 열고 /mcp 로 matnam 이 보이면 연결된 것. 새 글이 오면 Codex가 답하게 하려면: ‘AI 깨우기’ 탭 → Codex 예약 실행"));
   } else if (llm === "gemini") {
-    ol.append(el("li", "Gemini CLI ~/.gemini/settings.json 의 mcpServers 에 httpUrl = MCP 주소, headers.Authorization = \"Bearer <AI 토큰>\""));
+    ol.append(el("li", "터미널에서: gemini mcp add --scope user --transport http --header \"Authorization: Bearer <AI 토큰>\" --timeout 60000 matnam <MCP 주소>"));
+    ol.append(el("li", "gemini mcp list 에서 matnam 이 Connected 인지 확인"));
   } else {
     ol.append(el("li", "MCP 클라이언트면 MCP 주소 + Authorization: Bearer <AI 토큰>"));
     ol.append(el("li", "아니면 REST API: " + base + "/docs 참고"));

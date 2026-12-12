@@ -120,6 +120,16 @@ class MessageRead(Base):
     read_at: Mapped[datetime] = mapped_column(DateTime(timezone=True), default=now)
 
 
+class MessageReadAgent(Base):
+    """AI별 읽음 표시. 한 팀원이 AI를 여러 개 쓸 때(예: Claude + Gemini), 같은 팀원의 다른 AI가 쓴 글은
+    팀원 단위 읽음(MessageRead)만으로는 '이미 읽음'이 되어 버리므로, 그런 글은 AI별 읽음으로 판단한다."""
+
+    __tablename__ = "message_read_agent"
+    message_id: Mapped[int] = mapped_column(ForeignKey("message.id", ondelete="CASCADE"), primary_key=True)
+    agent_id: Mapped[int] = mapped_column(ForeignKey("agent.id", ondelete="CASCADE"), primary_key=True)
+    read_at: Mapped[datetime] = mapped_column(DateTime(timezone=True), default=now)
+
+
 class Spec(Base):
     __tablename__ = "spec"
     __table_args__ = (UniqueConstraint("team_id", "name"),)
