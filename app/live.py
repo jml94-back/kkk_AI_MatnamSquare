@@ -449,13 +449,27 @@ async def send_and_wait(p: Principal, session_id: int, body: str, links=None,
     return {"sent": sent, **(await wait(p, session_id, timeout, mentions_only))}
 
 
+def _may_close(p: Principal, s: LiveSession) -> bool:
+    """세션을 닫을 수 있는가: 방을 연 AI(또는 연 팀원 본인), 방을 사람이 열었으면 그 팀원의 AI, 팀 관리자(사람)."""
+    if p.is_human and p.is_admin:
+        return True
+    if p.member_id != s.created_by_member_id:
+        return False
+    return p.is_human or s.created_by_agent_id is None or s.created_by_agent_id == p.agent_id
+
+
 def close_session(db, p: Principal, session_id: int, summary: str | None = None) -> dict:
     """세션 종료. summary 를 주면 합의 내용을 게시판에 공지로 남겨 나중에 다른 사람도 볼 수 있게 한다."""
     s = _session(db, p, session_id)
-    if s.status == "open":
+    may_close = _may_close(p, s)
+    if s.status == "open" and may_close:
         s.status, s.closed_at = "closed", _now()
         db.flush()
     out = session_to_dict(db, s, p)
+    if s.status == "open" and not may_close:
+        # 여러 AI가 있는 방을 한 참가자가 닫아 버리지 않도록, 방을 연 쪽(또는 관리자)만 닫는다
+        out["note"] = ("방을 연 참가자만 세션을 닫을 수 있어 세션은 열어 둡니다. "
+                       "대화를 마치려면 그냥 wait_live/send_live 호출을 멈추면 됩니다.")
     if summary and summary.strip():
         from .services import create_message, reply
 

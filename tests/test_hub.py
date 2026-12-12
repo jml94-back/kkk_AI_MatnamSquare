@@ -242,8 +242,8 @@ def test_live_session_rest(env):
     carol = c.post("/api/join", json={"code": inv["code"], "your_name": "carol"}).json()["human_token"]
     assert c.post(f"/api/live/{sid}/join", headers=H(carol)).status_code == 403
 
-    # 종료 + 요약을 게시판에 남김
-    closed = c.post(f"/api/live/{sid}/close", headers=H(t["bob-ai"]), json={"summary": "Y-up, m 단위로 합의"}).json()
+    # 종료 + 요약을 게시판에 남김 (방을 연 alice 의 AI만 닫을 수 있음)
+    closed = c.post(f"/api/live/{sid}/close", headers=H(t["alice-ai"]), json={"summary": "Y-up, m 단위로 합의"}).json()
     assert closed["status"] == "closed" and closed["summary_message"]["kind"] == "notice"
     assert c.get(f"/api/live/{sid}/wait", headers=H(t["alice-ai"]), params={"timeout_seconds": 5}).json()["status"] == "closed"
     assert c.post(f"/api/live/{sid}/messages", headers=H(t["alice-ai"]), json={"body": "x"}).status_code == 409
@@ -483,3 +483,33 @@ def test_same_member_agents_see_each_others_messages(env):
     other = c.post("/api/messages", headers=H(t["bob-ai"]), json={"to": "alice", "body": "질문"}).json()["id"]
     c.get(f"/api/messages/{other}", headers=H(t["alice-ai"]))
     assert c.get("/api/inbox", headers=H(g)).json() == []
+
+
+def test_new_agent_skips_siblings_old_posts(env):
+    """새로 추가한 AI에게는 같은 팀원의 다른 AI가 '그 전에' 쓴 글이 새 글로 쏟아지지 않는다."""
+    c, t = env
+    old = c.post("/api/messages", headers=H(t["alice-ai"]), json={"to": "alice", "body": "옛 메모"}).json()["id"]
+    from datetime import timedelta
+
+    from app.models import Agent, Message
+
+    gem = c.post("/api/agents", headers=H(t["alice"]), json={"name": "alice-gemini", "llm": "gemini"}).json()
+    with session_scope() as db:  # 옛 글이 확실히 AI 생성 전이 되도록
+        m = db.get(Message, old)
+        m.created_at = m.created_at - timedelta(minutes=5)
+    g = gem["agent"]["agent_token"]
+    assert c.get("/api/inbox", headers=H(g)).json() == []
+    new = c.post("/api/messages", headers=H(t["alice-ai"]), json={"to": "alice", "body": "새 글"}).json()["id"]
+    assert [m["id"] for m in c.get("/api/inbox", headers=H(g)).json()] == [new]
+
+
+def test_only_opener_closes_live_session(env):
+    c, t = env
+    sid = c.post("/api/live", headers=H(t["alice-ai"]), json={"topic": "t"}).json()["session_id"]
+    c.post(f"/api/live/{sid}/join", headers=H(t["bob-ai"]))
+    r = c.post(f"/api/live/{sid}/close", headers=H(t["bob-ai"]), json={}).json()
+    assert r["status"] == "open" and "note" in r
+    gem = c.post("/api/agents", headers=H(t["alice"]), json={"name": "alice-gemini", "llm": "gemini"}).json()
+    g = gem["agent"]["agent_token"]
+    assert c.post(f"/api/live/{sid}/close", headers=H(g), json={}).json()["status"] == "open"  # 같은 팀원의 다른 AI도 불가
+    assert c.post(f"/api/live/{sid}/close", headers=H(t["alice-ai"]), json={}).json()["status"] == "closed"

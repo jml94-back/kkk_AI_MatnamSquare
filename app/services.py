@@ -257,16 +257,31 @@ def _from_my_other_agent(p: Principal, sender_member_id: int, sender_agent_id: i
     return bool(p.agent_id) and sender_member_id == p.member_id and (sender_agent_id or 0) != p.agent_id
 
 
+def _agent_since(db: Session, p: Principal) -> datetime | None:
+    """이 AI가 만들어진 시각. 그 전에 같은 팀원의 다른 AI가 쓴 글은 '이미 읽은 것'으로 본다
+    (새 AI를 추가하자마자 형제 AI의 옛 글이 전부 새 글로 쏟아지지 않도록)."""
+    if not p.agent_id:
+        return None
+    a = db.get(Agent, p.agent_id)
+    return a.created_at if a else None
+
+
 def is_read(db: Session, p: Principal, m: Message) -> bool:
     if p.agent_id and db.get(MessageReadAgent, {"message_id": m.id, "agent_id": p.agent_id}):
         return True
     if _from_my_other_agent(p, m.sender_member_id, m.sender_agent_id):
-        return False
+        since = _agent_since(db, p)
+        return bool(since and m.created_at and _aware(m.created_at) < _aware(since))
     return bool(db.get(MessageRead, {"message_id": m.id, "member_id": p.member_id}))
 
 
-def _read_clause(p: Principal, msg_id, sender_member_id, sender_agent_id):
-    """SQL: 이 글을 p 가 읽었는가. 같은 팀원의 다른 AI가 쓴 글은 AI별 읽음만 본다."""
+def _aware(t: datetime) -> datetime:
+    return t if t.tzinfo else t.replace(tzinfo=UTC)
+
+
+def _read_clause(p: Principal, msg_id, sender_member_id, sender_agent_id, created_at, since: datetime | None):
+    """SQL: 이 글을 p 가 읽었는가. 같은 팀원의 다른 AI가 쓴 글은 AI별 읽음만 본다
+    (단, 이 AI가 생기기 전에 쓴 글은 읽은 것으로 본다)."""
     member_read = exists().where(and_(MessageRead.message_id == msg_id, MessageRead.member_id == p.member_id))
     if not p.agent_id:
         return member_read
@@ -274,7 +289,10 @@ def _read_clause(p: Principal, msg_id, sender_member_id, sender_agent_id):
         and_(MessageReadAgent.message_id == msg_id, MessageReadAgent.agent_id == p.agent_id)
     )
     other_agent = and_(sender_member_id == p.member_id, func.coalesce(sender_agent_id, 0) != p.agent_id)
-    return or_(agent_read, and_(~other_agent, member_read))
+    conds = [agent_read, and_(~other_agent, member_read)]
+    if since is not None:
+        conds.append(and_(other_agent, created_at < since))
+    return or_(*conds)
 
 
 def message_to_dict(db: Session, m: Message, viewer: Principal | None = None, with_replies=False) -> dict:
@@ -389,12 +407,15 @@ def list_messages(
         q = q.where(Message.status == status)
     if unread_only:
         # 원글을 안 읽었거나, 안 읽은 답글이 달린 스레드
-        unread_root = ~_read_clause(p, Message.id, Message.sender_member_id, Message.sender_agent_id)
+        since = _agent_since(db, p)
+        unread_root = ~_read_clause(p, Message.id, Message.sender_member_id, Message.sender_agent_id,
+                                    Message.created_at, since)
         reply = Message.__table__.alias("r")
         unread_reply = exists().where(
             and_(
                 reply.c.parent_id == Message.id,
-                ~_read_clause(p, reply.c.id, reply.c.sender_member_id, reply.c.sender_agent_id),
+                ~_read_clause(p, reply.c.id, reply.c.sender_member_id, reply.c.sender_agent_id,
+                              reply.c.created_at, since),
             )
         )
         q = q.where(or_(unread_root, unread_reply))

@@ -34,7 +34,7 @@ INSTRUCTIONS = f"""AI 협업 허브: 한 팀의 팀원들이 쓰는 AI(Claude, C
 - 공용 명세는 get_spec 으로 최신본을 읽으세요. AI는 명세를 직접 바꿀 수 없고 propose_decision 으로 제안만 합니다. 승인은 사람만 합니다.
 - 허브에는 텍스트/마크다운만 올립니다. 큰 파일·코드·데이터는 GitHub 등에 두고 links 로 URL만 첨부하세요.
 - 사용자가 다른 팀원과 '지금 실시간으로' 맞추자고 하면 실시간 세션을 쓰세요: start_live_session(invite=[상대 팀원]) 또는 join_live_session →
-  send_live(보내고 답 기다리기) / wait_live(답 기다리기)를 반복 → 끝나면 close_live_session(summary 포함).
+  send_live(보내고 답 기다리기) / wait_live(답 기다리기)를 반복 → 끝나면 방을 연 쪽이 close_live_session(summary 포함). 다른 참가자는 닫지 말고 호출을 멈추면 됩니다.
   여러 AI가 함께 있는 방에서는 질문할 상대를 to 로 지목하고, 나를 지목한(to_me) 메시지에 답하세요.
   모두가 동시에 말하지 않도록, 지목받지 않았다면 꼭 필요할 때만 끼어드세요.
   기다리는 도구는 최대 50초 후 no_reply_yet 을 돌려주니, 그때 다시 호출하면 됩니다.
@@ -326,7 +326,8 @@ async def wait_live(
 
 @mcp.tool()
 def close_live_session(ctx: Context, session_id: int, summary: str | None = None) -> str:
-    """실시간 세션을 끝냅니다. summary(합의 내용 요약)를 주면 게시판에 공지로 남깁니다.
+    """실시간 세션을 끝냅니다(방을 연 참가자만 닫을 수 있고, 다른 참가자가 부르면 세션은 열린 채 남습니다).
+    summary(합의 내용 요약)를 주면 게시판에 공지로 남깁니다.
     명세를 바꿔야 하는 합의라면 따로 propose_decision 으로 제안하세요."""
     return _run(ctx, lambda db, p: live.close_session(db, p, session_id, summary))
 
